@@ -19,43 +19,107 @@ Rip the radio stations of every GTA game from **[gtamusic.fun](https://gtamusic.
 - **Smart**: stations shared between games (GTA V / GTA Online) are downloaded only once.
 - **Clear progress**: a full-screen view with overall progress, speed and ETA on top, the files in progress below, and a scrollable log of what happened.
 
-## Download
+## Contents
 
-Get the executable for your system from the [Releases](https://github.com/gmutinel/gta-radio-ripper/releases) page, or [build it](#building).
+- [Installation](#installation)
+  - [Windows](#windows)
+  - [macOS](#macos)
+  - [Linux](#linux)
+  - [All downloads](#all-downloads)
+  - [Optional: MP3 support](#optional-mp3-support)
+  - [Updating and uninstalling](#updating-and-uninstalling)
+- [Interactive mode](#interactive-mode)
+- [Output](#output)
+- [Command line](#command-line)
+- [Building](#building)
+- [Notes](#notes)
+- [Credits](#credits)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Installation
+
+There's nothing to install: GTA Radio Ripper is a single file you download and run. Pick your system below and follow the steps. Each takes about a minute.
+
+### Windows
+
+1. Download **[gta-radio-ripper.exe](https://github.com/gmutinel/gta-radio-ripper/releases/latest/download/gta-radio-ripper.exe)**.
+2. Move it wherever you like, for example to your Desktop.
+3. Double-click it. A terminal window with the menu opens.
+4. The first time, Windows may show *"Windows protected your PC"* because the file isn't signed. Click **More info**, then **Run anyway**. Windows remembers this.
+
+Your music ends up in `Music\GTA Radio Ripper`. Use *Open output folder* in the menu to get there.
+
+### macOS
+
+The easiest way is one command in Terminal. It picks the right version for your Mac (Apple Silicon or Intel) and avoids the "Apple could not verify…" block.
+
+1. Open **Terminal**: press <kbd>⌘ Command</kbd> + <kbd>Space</kbd>, type `Terminal`, press <kbd>Return</kbd>.
+2. Copy this whole line, paste it into Terminal (<kbd>⌘ Command</kbd> + <kbd>V</kbd>) and press <kbd>Return</kbd>:
+
+   ```sh
+   mkdir -p ~/Applications/GTA\ Radio\ Ripper && cd ~/Applications/GTA\ Radio\ Ripper && curl -fL -o gta-radio-ripper "https://github.com/gmutinel/gta-radio-ripper/releases/latest/download/gta-radio-ripper-macos-$(uname -m | sed s/x86_64/amd64/)" && chmod +x gta-radio-ripper && ./gta-radio-ripper
+   ```
+
+3. The menu opens right away. Your music ends up in `Music/GTA Radio Ripper` in your home folder.
+
+**Next time**, open Finder, go to your home folder → *Applications* → *GTA Radio Ripper* and double-click `gta-radio-ripper`: it opens in Terminal. Or type `~/Applications/GTA\ Radio\ Ripper/gta-radio-ripper` in Terminal.
+
+<details>
+<summary>Downloaded it with the browser instead and macOS blocks it?</summary>
+
+The app isn't notarized by Apple: that needs a paid Apple Developer account, which this free hobby project doesn't have. Files downloaded with a browser get a "quarantine" mark, so macOS refuses to open them (*"can't be opened"* / *"Apple could not verify…"*). Files downloaded with `curl`, as above, don't get that mark. Two fixes:
+
+- **With Terminal**: remove the mark and make the file runnable (change the name if yours is the Intel one, `…-amd64`):
+
+  ```sh
+  cd ~/Downloads
+  xattr -d com.apple.quarantine gta-radio-ripper-macos-arm64
+  chmod +x gta-radio-ripper-macos-arm64
+  ./gta-radio-ripper-macos-arm64
+  ```
+
+- **Without Terminal**: double-click the file once (it gets blocked), then open *System Settings → Privacy & Security*, scroll down and click **Open Anyway**. On macOS 15 Sequoia and later, Control-click → Open no longer skips this check.
+
+Not sure which Mac you have? Apple menu → *About This Mac*: "Chip Apple M…" needs `macos-arm64`, "Processor Intel" needs `macos-amd64`.
+</details>
+
+### Linux
+
+Open a terminal and run this. It picks the x86-64 or ARM (e.g. Raspberry Pi) version automatically:
+
+```sh
+mkdir -p ~/.local/bin && curl -fL -o ~/.local/bin/gta-radio-ripper "https://github.com/gmutinel/gta-radio-ripper/releases/latest/download/gta-radio-ripper-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" && chmod +x ~/.local/bin/gta-radio-ripper && ~/.local/bin/gta-radio-ripper
+```
+
+Next time just run `gta-radio-ripper` (on most distributions `~/.local/bin` is already in your `PATH`).
+
+### All downloads
+
+Every file is on the [Releases](https://github.com/gmutinel/gta-radio-ripper/releases/latest) page. You can also [build it yourself](#building).
 
 | System | File |
 |---|---|
 | Windows (64-bit) | `gta-radio-ripper.exe` |
-| macOS Apple Silicon | `gta-radio-ripper-macos-arm64` |
+| macOS Apple Silicon (M1, M2, M3…) | `gta-radio-ripper-macos-arm64` |
 | macOS Intel | `gta-radio-ripper-macos-amd64` |
 | Linux (64-bit) | `gta-radio-ripper-linux-amd64` |
 | Linux (ARM 64-bit, e.g. Raspberry Pi) | `gta-radio-ripper-linux-arm64` |
 
 `SHA256SUMS.txt` lists the checksums of every file.
 
-**Windows**: double-click the `.exe`. SmartScreen may warn you because the file isn't signed: click *More info → Run anyway*.
+### Optional: MP3 support
 
-**macOS**: the binaries aren't notarized by Apple (that needs a paid Apple Developer account), so a file downloaded with a browser is blocked by Gatekeeper ("can't be opened" / "Apple could not verify…"). The simplest way around it is to download it from Terminal, which doesn't mark the file as quarantined:
+The default format, M4A, needs nothing else and plays everywhere, including iPhone, Android, Apple Music, iTunes and VLC. If you prefer **MP3**, install [ffmpeg](https://ffmpeg.org/download.html) and restart GTA Radio Ripper. The MP3 option then appears in the menu.
 
-```sh
-# Apple Silicon (M1/M2/M3/M4…). On an Intel Mac use gta-radio-ripper-macos-amd64
-curl -L -o gta-radio-ripper https://github.com/gmutinel/gta-radio-ripper/releases/latest/download/gta-radio-ripper-macos-arm64
-chmod +x gta-radio-ripper
-./gta-radio-ripper
-```
+- **Windows**: in a terminal, `winget install Gyan.FFmpeg`
+- **macOS**: with [Homebrew](https://brew.sh), `brew install ffmpeg`
+- **Linux**: `sudo apt install ffmpeg` (or your distribution's package manager)
 
-If you already downloaded it with the browser, remove the quarantine flag instead:
+### Updating and uninstalling
 
-```sh
-cd ~/Downloads
-chmod +x gta-radio-ripper-macos-arm64
-xattr -d com.apple.quarantine gta-radio-ripper-macos-arm64
-./gta-radio-ripper-macos-arm64
-```
-
-Or, without Terminal: try to open it once, then go to *System Settings → Privacy & Security*, scroll down and click *Open Anyway* (on macOS 15 Sequoia and later, Control-click → Open no longer skips the check). Not sure which Mac you have? Apple menu → *About This Mac*: "Chip Apple M…" means arm64, "Processor Intel" means amd64.
-
-**Linux**: `chmod +x gta-radio-ripper-linux-amd64` and run it from a terminal.
+- **Update**: download the new version the same way, replacing the old file. On macOS and Linux, just run the same command again. Your music and settings are kept.
+- **Uninstall**: delete the file (on macOS the `~/Applications/GTA Radio Ripper` folder). The settings file is listed under [Interactive mode](#interactive-mode). Your music stays in `Music/GTA Radio Ripper` until you delete it.
 
 ## Interactive mode
 
@@ -180,7 +244,7 @@ To build a single target by hand, set `GOOS`/`GOARCH` (in PowerShell: `$env:GOOS
 
 The Windows icon, manifest and version info come from `cmd/gta-radio-ripper/rsrc_windows_*.syso`, generated by [go-winres](https://github.com/tc-hib/go-winres) from [cmd/gta-radio-ripper/winres](cmd/gta-radio-ripper/winres). `build.sh` regenerates them with the release version. The icon itself is drawn from the banner pixel art by [tools/icon/gen.py](tools/icon/gen.py).
 
-macOS binaries are ad-hoc signed by the Go linker (required on Apple Silicon) but not notarized. See [Download](#download) for how to open them.
+macOS binaries are ad-hoc signed by the Go linker (required on Apple Silicon) but not notarized. See [macOS](#macos) for how to open them.
 
 ### Continuous integration and releases
 
