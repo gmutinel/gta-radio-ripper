@@ -71,5 +71,18 @@ func TestCompact(t *testing.T) {
 		if !strings.Contains(plain, "v1.2.3 made by Vash for fun") || strings.Contains(plain, "Jack") {
 			t.Errorf("Compact(%d) = %q, want the author credit and no friend credit", tc.cols, plain)
 		}
+		checkAuthorLink(t, "Compact", Compact("1.2.3", tc.cols))
+	}
+	checkAuthorLink(t, "Credit", Credit(120, "1.2.3"))
+}
+
+var osc8 = regexp.MustCompile(`\x1b\]8;;([^\x1b]*)\x1b\\(.*?)\x1b\]8;;\x1b\\`)
+
+// checkAuthorLink asserts the only hyperlink is "Vash" pointing to the repository.
+func checkAuthorLink(t *testing.T, name, out string) {
+	t.Helper()
+	links := osc8.FindAllStringSubmatch(out, -1)
+	if len(links) != 1 || links[0][1] != RepoURL || ansi.ReplaceAllString(links[0][2], "") != Author {
+		t.Errorf("%s links = %q, want only %q -> %s", name, links, Author, RepoURL)
 	}
 }

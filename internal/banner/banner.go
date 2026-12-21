@@ -101,7 +101,7 @@ func Compact(version string, cols int) string {
 	name := fg(magenta) + "\x1b[1mGTA " + fg(violet) + "Radio " + fg(yellow) + "Ripper" + reset
 	sep := fg(grey) + "  ·  "
 	made := Version(version) + " made by "
-	by := fg(grey) + "  " + made + Link(RepoURL, fg(yellow)+Author+reset) + fg(grey) + " for fun"
+	by := fg(grey) + "  " + made + Link(RepoURL, fg(yellow)+"\x1b[4m"+Author+reset) + fg(grey) + " for fun"
 	site := SiteURL
 	w := len("GTA Radio Ripper  ") + len(made) + len(Author) + len(" for fun") + 5 + len(SiteURL)
 	if cols < w {
