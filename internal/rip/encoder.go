@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"gtarip/internal/mp4"
+	"github.com/gmutinel/gta-radio-ripper/internal/mp4"
 )
 
 // encodeTask converts a cut M4A segment to MP3 with ffmpeg (optional path).

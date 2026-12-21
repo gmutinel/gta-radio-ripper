@@ -17,7 +17,7 @@
 *.mp3
 !internal/**/testdata/*.m4a
 
-# Outputs of the old scripts / gtarip export
+# Outputs of the old scripts / gta-radio-ripper export
 stations.json
 tracks.csv
 urls.txt

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"gtarip/internal/jslit"
+	"github.com/gmutinel/gta-radio-ripper/internal/jslit"
 )
 
 const (

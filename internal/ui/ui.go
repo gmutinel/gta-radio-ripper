@@ -12,7 +12,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"golang.org/x/term"
 
-	"gtarip/internal/rip"
+	"github.com/gmutinel/gta-radio-ripper/internal/rip"
 )
 
 type UI struct {
@@ -312,3 +312,6 @@ func dur(d time.Duration) string {
 // Size and Dur are exported for the CLI summaries.
 func Size(n int64) string        { return size(n) }
 func Dur(d time.Duration) string { return dur(d) }
+
+// EnableVT turns on ANSI escape processing for f (a no-op outside Windows).
+func EnableVT(f *os.File) bool { return enableVT(f) }

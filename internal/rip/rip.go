@@ -16,10 +16,10 @@ import (
 	"strings"
 	"sync"
 
-	"gtarip/internal/catalog"
-	"gtarip/internal/cover"
-	"gtarip/internal/dl"
-	"gtarip/internal/mp4"
+	"github.com/gmutinel/gta-radio-ripper/internal/catalog"
+	"github.com/gmutinel/gta-radio-ripper/internal/cover"
+	"github.com/gmutinel/gta-radio-ripper/internal/dl"
+	"github.com/gmutinel/gta-radio-ripper/internal/mp4"
 )
 
 type Options struct {
@@ -267,10 +267,11 @@ func (r *Ripper) Run(ctx context.Context, plan *Plan, prog *Progress) error {
 			}
 			defer release()
 			if err := r.runJob(ctx, j, prog, enc, release); err != nil {
-				prog.SourcesFailed.Add(1)
-				if ctx.Err() == nil {
-					prog.log(EvError, fmt.Sprintf("%s: %v", jobLabel(r.Cat, j), err))
+				if ctx.Err() != nil {
+					return // interrupted, not failed
 				}
+				prog.SourcesFailed.Add(1)
+				prog.log(EvError, fmt.Sprintf("%s: %v", jobLabel(r.Cat, j), err))
 				failMu.Lock()
 				failed = append(failed, jobLabel(r.Cat, j))
 				failMu.Unlock()
@@ -493,7 +494,7 @@ func (r *Ripper) tags(o *Output, c *cover.Cover) *mp4.Tags {
 		Genre:       "Soundtrack",
 		Year:        strconv.Itoa(g.Year),
 		Comment:     fmt.Sprintf("%s/%s, tracklist: %s", st.Game, st.ID, st.Source),
-		Tool:        "gtarip " + r.Version,
+		Tool:        "GTA Radio Ripper " + r.Version,
 		Track:       o.Seg.Index,
 		TrackTotal:  o.Seg.Total,
 		Compilation: true,

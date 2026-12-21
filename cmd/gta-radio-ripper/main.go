@@ -1,4 +1,4 @@
-// Command gtarip rips GTA radio stations from gtamusic.fun into tagged tracks.
+// Command gta-radio-ripper rips GTA radio stations from gtamusic.fun into tagged tracks.
 package main
 
 import (
@@ -8,11 +8,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"image/color"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path"
 	"path/filepath"
@@ -24,34 +22,42 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"gtarip/internal/catalog"
-	"gtarip/internal/cover"
-	"gtarip/internal/dl"
-	"gtarip/internal/rip"
-	"gtarip/internal/ui"
+	"github.com/gmutinel/gta-radio-ripper/internal/catalog"
+	"github.com/gmutinel/gta-radio-ripper/internal/rip"
+	"github.com/gmutinel/gta-radio-ripper/internal/ui"
 )
 
 var version = "dev"
 
-const usage = `gtarip %s - rip GTA radio stations from gtamusic.fun into tagged tracks
+const (
+	binName   = "gta-radio-ripper"
+	appTitle  = "GTA Radio Ripper"
+	cacheName = ".gta-radio-ripper"
+)
+
+func usageText() string {
+	return strings.ReplaceAll(strings.ReplaceAll(`{bin} {ver} - rip GTA radio stations from gtamusic.fun into tagged tracks
 
 Usage:
-  gtarip list   [selectors] [--tracks]       games / stations / tracks in the catalog
-  gtarip plan   [selectors] [flags]          show what rip would do (no writes)
-  gtarip rip    [selectors] [flags]          download, split, tag (resumable)
-  gtarip update                              refresh the catalog from the site
-  gtarip export [selectors] --csv|--json     dump tracklists
-  gtarip version
+  {bin}                                       interactive menu (in a terminal)
+  {bin} list   [selectors] [--tracks]         games / stations / tracks in the catalog
+  {bin} plan   [selectors] [flags]            show what rip would do (no writes)
+  {bin} rip    [selectors] [flags]            download, split, tag (resumable)
+  {bin} update                                refresh the catalog from the site
+  {bin} export [selectors] --csv|--json       dump tracklists
+  {bin} version
 
 Selectors (case-insensitive, globs allowed):
-  v                 every station of a game        (gtarip list shows game ids)
-  v/radio-mirror-park  one station                 (gtarip list v shows station ids)
-  'sa/*rock*'       glob on station ids
-  --all             everything (required by rip/plan when no selector is given)
-  --exclude SEL     drop matching stations (repeatable)
+  v                    every station of a game     ({bin} list shows game ids)
+  v/radio-mirror-park  one station                 ({bin} list v shows station ids)
+  'sa/*rock*'          glob on station ids
+  --all                everything (required by rip/plan when no selector is given)
+  --exclude SEL        drop matching stations (repeatable)
 
-Run "gtarip <command> -h" for the flags of a command.
-`
+Output goes to `+defaultOutDir()+` unless --out is given.
+Run "{bin} <command> -h" for the flags of a command.
+`, "{bin}", binName), "{ver}", version)
+}
 
 type stringList []string
 
@@ -66,8 +72,8 @@ type common struct {
 }
 
 func (c *common) register(fs *flag.FlagSet, selection bool) {
-	fs.StringVar(&c.out, "out", "out", "output folder")
-	fs.StringVar(&c.cache, "cache", "", "cache folder for sources/state/covers (default <out>/.gtarip)")
+	fs.StringVar(&c.out, "out", defaultOutDir(), "output folder")
+	fs.StringVar(&c.cache, "cache", "", "cache folder for sources/state/covers (default <out>/"+cacheName+")")
 	fs.StringVar(&c.catalogFile, "catalog", "", "catalog snapshot file (default <cache>/catalog.json)")
 	fs.StringVar(&c.site, "site", catalog.DefaultSite, "site to read the catalog from")
 	fs.BoolVar(&c.refresh, "refresh", false, "refresh the catalog from the site before running")
@@ -81,7 +87,7 @@ func (c *common) cacheDir() string {
 	if c.cache != "" {
 		return c.cache
 	}
-	return filepath.Join(c.out, ".gtarip")
+	return filepath.Join(c.out, cacheName)
 }
 
 func (c *common) catalogPath() string {
@@ -91,7 +97,7 @@ func (c *common) catalogPath() string {
 	return filepath.Join(c.cacheDir(), "catalog.json")
 }
 
-func userAgent() string { return "gtarip/" + version }
+func userAgent() string { return binName + "/" + version }
 
 var httpClient = &http.Client{Transport: &http.Transport{
 	Proxy:                 http.ProxyFromEnvironment,
@@ -103,15 +109,18 @@ var httpClient = &http.Client{Transport: &http.Transport{
 }}
 
 func main() {
+	args := os.Args[1:]
+	if len(args) == 0 && isTerminal(os.Stdin) && isTerminal(os.Stdout) {
+		os.Exit(interactive())
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	code := run(ctx, os.Args[1:])
-	os.Exit(code)
+	os.Exit(run(ctx, args))
 }
 
 func run(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, usage, version)
+		fmt.Fprint(os.Stderr, usageText())
 		return 2
 	}
 	cmd, args := args[0], args[1:]
@@ -128,11 +137,12 @@ func run(ctx context.Context, args []string) int {
 	case "export":
 		err = cmdExport(ctx, args)
 	case "version", "--version", "-v":
-		fmt.Printf("gtarip %s (%s, %s/%s)\n", version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("%s %s (%s, %s/%s)\n", binName, version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	case "help", "-h", "--help":
-		fmt.Printf(usage, version)
+		printBanner(os.Stdout)
+		fmt.Print(usageText())
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q\n\n"+usage, cmd, version)
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usageText())
 		return 2
 	}
 	switch {
@@ -195,7 +205,7 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 func newFlagSet(name, synopsis string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: gtarip %s %s\n\nFlags:\n", name, synopsis)
+		fmt.Fprintf(fs.Output(), "Usage: %s %s %s\n\nFlags:\n", binName, name, synopsis)
 		fs.PrintDefaults()
 	}
 	return fs
@@ -298,7 +308,7 @@ func selectStations(cat *catalog.Catalog, sels, excl []string, all bool) ([]*cat
 	}
 	for i, s := range sels {
 		if !used[i] {
-			return nil, fmt.Errorf("selector %q matches nothing (see gtarip list)", s)
+			return nil, fmt.Errorf("selector %q matches nothing (see "+binName+" list)", s)
 		}
 	}
 	return out, nil
@@ -330,7 +340,7 @@ func cmdList(ctx context.Context, args []string) error {
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%s\n", g.ID, g.Title, g.Year, len(g.Stations), n, hms(d))
 		}
-		fmt.Fprintln(tw, "\nUse \"gtarip list <game>\" for stations, add --tracks for tracklists.")
+		fmt.Fprintln(tw, "\nUse \""+binName+" list <game>\" for stations, add --tracks for tracklists.")
 		return nil
 	}
 	sts, err := selectStations(cat, pos, nil, true)
@@ -430,9 +440,9 @@ func cmdExport(ctx context.Context, args []string) error {
 
 func cmdRip(ctx context.Context, args []string, dryRun bool) error {
 	var c common
-	var opt rip.Options
-	var excludeTitle, coversDir string
-	var coverSize int
+	var s ripSettings
+	opt := &s.Opt
+	var excludeTitle string
 	var noProgress, noPlaylist bool
 	name := "rip"
 	if dryRun {
@@ -445,8 +455,8 @@ func cmdRip(ctx context.Context, args []string, dryRun bool) error {
 	fs.IntVar(&opt.Downloads, "j", 3, "parallel downloads")
 	fs.IntVar(&opt.Encoders, "encoders", runtime.NumCPU(), "parallel ffmpeg encoders (mp3 only)")
 	fs.StringVar(&opt.CoverMode, "cover", "both", "embed | file | both | none")
-	fs.IntVar(&coverSize, "cover-size", 1000, "cover size in pixels (square)")
-	fs.StringVar(&coversDir, "covers-dir", "", "folder with custom covers: <game>/<station>.{jpg,png,webp} or <game>.{...}")
+	fs.IntVar(&s.CoverSize, "cover-size", 1000, "cover size in pixels (square)")
+	fs.StringVar(&s.CoversDir, "covers-dir", "", "folder with custom covers: <game>/<station>.{jpg,png,webp} or <game>.{...}")
 	fs.BoolVar(&opt.Intro, "intro", false, "also save the audio before the first listed track as track 00")
 	fs.BoolVar(&opt.IgnoreSkip, "ignore-skip", false, "keep tracks inside the site's skip ranges (repeated filler)")
 	fs.BoolVar(&opt.KeepSources, "keep-sources", false, "keep downloaded full-station files in the cache")
@@ -459,24 +469,8 @@ func cmdRip(ctx context.Context, args []string, dryRun bool) error {
 		return err
 	}
 	if len(pos) == 0 && !c.all {
-		fmt.Fprintf(os.Stderr, "select something to %s (e.g. \"gtarip %s v\") or pass --all; see \"gtarip list\"\n", name, name)
+		fmt.Fprintf(os.Stderr, "select something to %s (e.g. \"%s %s v\") or pass --all; see \"%s list\"\n", name, binName, name, binName)
 		return errUsage
-	}
-	switch opt.Format {
-	case "m4a", "mp3":
-	default:
-		return fmt.Errorf("--format must be m4a or mp3")
-	}
-	switch opt.CoverMode {
-	case "embed", "file", "both", "none":
-	default:
-		return fmt.Errorf("--cover must be embed, file, both or none")
-	}
-	if opt.MP3Quality < 0 || opt.MP3Quality > 9 {
-		return fmt.Errorf("--mp3-quality must be 0..9")
-	}
-	if coverSize < 64 || coverSize > 4096 {
-		return fmt.Errorf("--cover-size must be 64..4096")
 	}
 	if excludeTitle != "" {
 		re, err := regexp.Compile("(?i)" + excludeTitle)
@@ -486,17 +480,8 @@ func cmdRip(ctx context.Context, args []string, dryRun bool) error {
 		opt.ExcludeTitle = re
 	}
 	opt.Playlists = !noPlaylist
-	if opt.Format == "mp3" && !dryRun {
-		ff, err := exec.LookPath("ffmpeg")
-		if err != nil {
-			return rip.ErrNoFFmpeg
-		}
-		opt.FFmpeg = ff
-	}
-	if opt.OutDir, err = filepath.Abs(c.out); err != nil {
-		return err
-	}
-	if opt.CacheDir, err = filepath.Abs(c.cacheDir()); err != nil {
+	opt.OutDir, opt.CacheDir = c.out, c.cacheDir()
+	if err := s.validate(!dryRun); err != nil {
 		return err
 	}
 
@@ -511,82 +496,32 @@ func cmdRip(ctx context.Context, args []string, dryRun bool) error {
 	if len(sts) == 0 {
 		return fmt.Errorf("nothing selected")
 	}
-	if err := os.MkdirAll(opt.CacheDir, 0o755); err != nil {
-		return err
-	}
-	state, err := rip.OpenState(filepath.Join(opt.CacheDir, "state.jsonl"))
+	sess, err := openSession(cat, s)
 	if err != nil {
 		return err
 	}
-	defer state.Close()
-
-	r := &rip.Ripper{
-		Cat:     cat,
-		Opt:     opt,
-		DL:      &dl.Client{HTTP: httpClient, UserAgent: userAgent(), Retries: 6},
-		State:   state,
-		Version: version,
-		Covers: &cover.Manager{
-			HTTP: httpClient, UserAgent: userAgent(),
-			CacheDir:   filepath.Join(opt.CacheDir, "covers"),
-			Overrides:  coversDir,
-			Size:       coverSize,
-			Background: color.Black,
-		},
-	}
+	defer sess.Close()
 
 	u := ui.New(noProgress)
-	fmt.Printf("Checking %d station(s) ...\n", len(sts))
-	plan, err := r.Plan(ctx, sts)
+	plan, sum, err := planStations(ctx, sess, sts, u)
 	if err != nil {
 		return err
-	}
-	for _, w := range dedupe(plan.Warnings) {
-		u.Log(rip.Event{Kind: rip.EvWarn, Msg: w})
-	}
-	dlBytes, cachedBytes, pending, cached := plan.Totals()
-	sources, failedPlan := 0, 0
-	for _, j := range plan.Jobs {
-		if j.Err != nil {
-			failedPlan++
-		} else if j.Pending() > 0 {
-			sources++
-		}
-	}
-	summary := fmt.Sprintf("%d station(s) in %d source file(s): %d track(s) to write, %d already done; download %s",
-		len(sts), len(plan.Jobs), pending, cached, ui.Size(dlBytes))
-	if cachedBytes > 0 {
-		summary += fmt.Sprintf(" (+%s already cached)", ui.Size(cachedBytes))
-	}
-	if plan.Excluded > 0 {
-		summary += fmt.Sprintf("; %d excluded by title", plan.Excluded)
 	}
 	if dryRun {
 		printPlan(cat, plan)
-		fmt.Println(summary)
-		if failedPlan > 0 {
-			return fmt.Errorf("%d source(s) unreachable", failedPlan)
+		fmt.Println(sum.Text)
+		if sum.Failed > 0 {
+			return fmt.Errorf("%d source(s) unreachable", sum.Failed)
 		}
 		return nil
 	}
-	fmt.Println(summary)
-	if pending == 0 && failedPlan == 0 {
+	fmt.Println(sum.Text)
+	if sum.Pending == 0 && sum.Failed == 0 {
 		fmt.Println("Nothing to do.")
 		return nil
 	}
-
-	prog := rip.NewProgress(u.Log)
-	u.Start(prog)
-	runErr := r.Run(ctx, plan, prog)
-	u.Stop()
-	fmt.Printf("Done in %s: %d track(s) written, %d failed, %s downloaded -> %s\n",
-		ui.Dur(time.Since(prog.Start)), prog.TracksDone.Load(), prog.TracksFailed.Load(), ui.Size(prog.BytesDone.Load()), opt.OutDir)
-	if runErr == nil && prog.TracksFailed.Load() > 0 {
-		runErr = fmt.Errorf("%d track(s) failed", prog.TracksFailed.Load())
-	}
-	return runErr
+	return execute(ctx, sess, plan, u)
 }
-
 func printPlan(cat *catalog.Catalog, plan *rip.Plan) {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "STATION\tTRACKS\tDONE\tSOURCE\tSTATUS")

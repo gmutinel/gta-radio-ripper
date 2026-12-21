@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"gtarip/internal/catalog"
-	"gtarip/internal/cover"
-	"gtarip/internal/dl"
-	"gtarip/internal/mp4"
+	"github.com/gmutinel/gta-radio-ripper/internal/catalog"
+	"github.com/gmutinel/gta-radio-ripper/internal/cover"
+	"github.com/gmutinel/gta-radio-ripper/internal/dl"
+	"github.com/gmutinel/gta-radio-ripper/internal/mp4"
 )
 
 func TestSafeName(t *testing.T) {
