@@ -1,0 +1,30 @@
+# Rip output and cache (sources, state, covers, catalog snapshot)
+/out/
+.gtarip/
+
+# Build artifacts
+/gtarip
+/gtarip.exe
+/dist/
+
+# Temporary / partial files
+*.tmp
+*.tmp.mp3
+*.part
+
+# Audio anywhere except test fixtures
+*.m4a
+*.mp3
+!internal/**/testdata/*.m4a
+
+# Outputs of the old scripts / gtarip export
+stations.json
+tracks.csv
+urls.txt
+
+# OS / editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
