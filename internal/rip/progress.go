@@ -17,7 +17,11 @@ type Progress struct {
 	TracksFailed, TracksCached atomic.Int64
 	SourcesTotal, SourcesDone  atomic.Int64
 	SourcesFailed              atomic.Int64
-	EncodeQueued               atomic.Int64
+	EncodeQueued               atomic.Int64 // MP3 encodes submitted and not finished
+	EncodeRunning              atomic.Int64 // ffmpeg processes running now
+	// TracksReady counts tracks cut (and encoded) whose station is not yet
+	// committed: together with TracksDone it gives a smooth track progress.
+	TracksReady atomic.Int64
 
 	mu     sync.Mutex
 	active map[string]*Active
@@ -47,7 +51,22 @@ type Active struct {
 	Have     atomic.Int64
 	Cut      atomic.Int32
 	Total    atomic.Int32
-	Download atomic.Bool // still transferring
+	Download atomic.Bool  // still transferring
+	Cutting  atomic.Bool  // extracting tracks from the source
+	Encoding atomic.Int32 // ffmpeg processes running for this source
+	Queued   atomic.Int32 // tracks waiting for a free MP3 encoder
+	ready    atomic.Int64
+}
+
+func (p *Progress) ready(a *Active, n int64) {
+	a.ready.Add(n)
+	p.TracksReady.Add(n)
+}
+
+// Busy reports whether the source is being worked on right now, as opposed
+// to waiting (for covers, or for MP3 encoders busy with other stations).
+func (a *Active) Busy() bool {
+	return a.Download.Load() || a.Cutting.Load() || a.Encoding.Load() > 0
 }
 
 func NewProgress(log func(Event)) *Progress {

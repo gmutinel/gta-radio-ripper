@@ -73,11 +73,13 @@ Run it without arguments (or double-click it) to get the menu:
 
 Use ↑/↓ to move, Space or `x` to toggle, Ctrl+A to select all/none, `/` to filter, Enter to confirm, Esc to go back. Long lists scroll: the hint under the title shows how many entries are visible.
 
-While ripping, the screen is split into three parts:
+While ripping, the screen shows the chosen settings (format, covers, playlists, output folder…) under the title, then three parts:
 
-- **Overall**: total progress bar, downloaded size, speed, elapsed time, ETA, stations and tracks done;
-- **Now**: the station files being downloaded and cut right now;
+- **Overall**: the progress bar and percentage, counted in tracks (the only number that is final), with a smoothed ETA, elapsed time, stations done, downloaded size and speed, and for MP3 how many encoders are running and how many tracks are waiting;
+- **Now**: only the station files being worked on right now (↓ downloading, ✂ cutting, ♪ encoding to MP3); what is waiting is summed up on a separate *Queued* line;
 - **Log**: what happened, newest first. Scroll it with ↑/↓, PgUp/PgDn, Home/End or the mouse wheel.
+
+MP3 encoding runs one ffmpeg per CPU core (`--encoders N` to change it) and starts as soon as each track is cut, while the rest of the station is still downloading. New downloads wait while the encoders have a few minutes of work queued, so the disk does not fill up with sources nobody is encoding yet.
 
 Ctrl+C stops the rip cleanly (finished tracks are kept) and returns to the menu. Choose *Resume last rip*, or pick the same stations again, to continue.
 

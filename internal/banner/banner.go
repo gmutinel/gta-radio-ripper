@@ -95,22 +95,23 @@ func Link(url, text string) string {
 }
 
 // Compact is a colored header for screens too short for the title: one line
-// when it fits in cols, two otherwise.
+// when it fits in cols, two otherwise. The friend credit stays on the full
+// title only.
 func Compact(version string, cols int) string {
 	name := fg(magenta) + "\x1b[1mGTA " + fg(violet) + "Radio " + fg(yellow) + "Ripper" + reset
 	sep := fg(grey) + "  ·  "
-	jack := fg(grey) + Credits + " " + fg(magenta) + "♥" + reset
-	ver := fg(grey) + "  " + Version(version)
+	made := Version(version) + " made by "
+	by := fg(grey) + "  " + made + Link(RepoURL, fg(yellow)+Author+reset) + fg(grey) + " for fun"
 	site := SiteURL
-	w := len("GTA Radio Ripper  ") + len(Version(version)) + 5 + len(SiteURL) + 5 + len(Credits) + 2
+	w := len("GTA Radio Ripper  ") + len(made) + len(Author) + len(" for fun") + 5 + len(SiteURL)
 	if cols < w {
 		site = strings.TrimPrefix(SiteURL, "https://")
 		w -= len("https://")
 	}
 	if cols < w {
-		return name + ver + sep + site + reset + "\n" + jack + "\n"
+		return name + by + reset + "\n" + fg(grey) + site + reset + "\n"
 	}
-	return name + ver + sep + site + sep + reset + jack + "\n"
+	return name + by + sep + site + reset + "\n"
 }
 
 // Plain is the uncolored title for logs and non-terminal output.

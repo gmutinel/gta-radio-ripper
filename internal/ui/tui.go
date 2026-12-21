@@ -54,11 +54,14 @@ type model struct {
 }
 
 type activeRow struct {
-	label      string
-	size, have int64
-	cut, total int32
-	download   bool
+	label              string
+	size, have         int64
+	cut, total         int32
+	download, cutting  bool
+	encoding, enqueued int32
 }
+
+func (a activeRow) busy() bool { return a.download || a.cutting || a.encoding > 0 }
 
 func newModel(u *UI, prog *rip.Progress, cancel context.CancelFunc, initial []logLine) *model {
 	m := &model{u: u, prog: prog, cancel: cancel, w: 100, h: 30}
@@ -92,6 +95,7 @@ func (m *model) refresh(final bool) {
 		m.active = append(m.active, activeRow{
 			label: a.Label, size: a.Size, have: a.Have.Load(),
 			cut: a.Cut.Load(), total: a.Total.Load(), download: a.Download.Load(),
+			cutting: a.Cutting.Load(), encoding: a.Encoding.Load(), enqueued: a.Queued.Load(),
 		})
 	}
 }
@@ -231,79 +235,147 @@ func (m *model) top() []string {
 	var out []string
 	if m.u.Header != "" {
 		out = append(out, strings.Split(strings.TrimRight(m.u.Header, "\n"), "\n")...)
+	}
+	if m.u.Settings != "" {
+		for _, l := range wrapParts(m.u.Settings, " · ", m.w-1) {
+			out = append(out, sDim.Render(l))
+		}
+	}
+	if len(out) > 0 {
 		out = append(out, "")
 	}
 
 	out = append(out, sSection.Render("OVERALL"))
-	bw := max(10, min(50, m.w-24))
-	out = append(out, fmt.Sprintf("  %s %s   %s %s",
-		bar(s.frac, bw, sBarOn), sStrong.Render(fmt.Sprintf("%5.1f%%", 100*s.frac)), sDim.Render("ETA"), sStrong.Render(s.eta)))
-	out = append(out, fmt.Sprintf("  %s %s / %s  %s %s/s  %s %s",
-		sDim.Render("Downloaded"), size(s.bytesDone), size(s.bytesTotal),
-		sDim.Render("at"), size(int64(s.bps)), sDim.Render("· elapsed"), dur(s.elapsed)))
-	st := fmt.Sprintf("  %s %d/%d done", sDim.Render("Stations"), s.sourcesDone, s.sourcesTotal)
+	bw := max(10, min(50, m.w-64))
+	line := fmt.Sprintf("  %s %s  %s %s",
+		bar(s.frac, bw, sBarOn), sStrong.Render(fmt.Sprintf("%5.1f%%", 100*s.frac)),
+		sStrong.Render(fmt.Sprintf("%d/%d", s.tracksDone, s.tracksTotal)), sDim.Render("tracks"))
+	line += fmt.Sprintf("   %s %s   %s %s", sDim.Render("ETA"), sStrong.Render(s.eta), sDim.Render("elapsed"), dur(s.elapsed))
+	out = append(out, line)
+
+	st := fmt.Sprintf("  %s %d/%d", sDim.Render("Stations"), s.sourcesDone, s.sourcesTotal)
 	if s.sourcesFailed > 0 {
-		st += sErr.Render(fmt.Sprintf(" · %d failed", s.sourcesFailed))
+		st += sErr.Render(fmt.Sprintf(" (%d failed)", s.sourcesFailed))
 	}
-	st += fmt.Sprintf("     %s %d/%d written", sDim.Render("Tracks"), s.tracksDone, s.tracksTotal)
+	st += fmt.Sprintf("   %s %s / %s", sDim.Render("Downloaded"), size(s.bytesDone), size(s.bytesTotal))
+	if s.bytesDone < s.bytesTotal && m.finished == nil {
+		st += sDim.Render(" at ") + size(int64(s.bps)) + "/s"
+	}
+	out = append(out, st)
+	var extra []string
+	if s.encRunning > 0 || s.encQueued > 0 {
+		extra = append(extra, fmt.Sprintf("%s %d running, %d waiting", sDim.Render("MP3 encoders"), s.encRunning, max(0, s.encQueued-s.encRunning)))
+	}
 	if s.tracksCached > 0 {
-		st += sDim.Render(fmt.Sprintf(" · %d already done", s.tracksCached))
+		extra = append(extra, sDim.Render(fmt.Sprintf("%d tracks already done", s.tracksCached)))
 	}
 	if s.tracksFailed > 0 {
-		st += sErr.Render(fmt.Sprintf(" · %d failed", s.tracksFailed))
-	}
-	if s.encoding > 0 {
-		st += sDim.Render(fmt.Sprintf(" · encoding %d", s.encoding))
+		extra = append(extra, sErr.Render(fmt.Sprintf("%d tracks failed", s.tracksFailed)))
 	}
 	if m.warns > 0 {
-		st += sWarn.Render(fmt.Sprintf("     %d warning(s)", m.warns))
+		extra = append(extra, sWarn.Render(fmt.Sprintf("%d warning(s)", m.warns)))
 	}
-	out = append(out, st, "")
+	if len(extra) > 0 {
+		out = append(out, "  "+strings.Join(extra, sDim.Render("   ·   ")))
+	}
+	out = append(out, "")
+
+	var busy []activeRow
+	waitEnc := 0
+	for _, a := range m.active {
+		if a.busy() {
+			busy = append(busy, a)
+		} else if a.enqueued > 0 {
+			waitEnc++
+		}
+	}
+	notStarted := s.sourcesTotal - s.sourcesDone - s.sourcesFailed - int64(len(m.active))
 
 	// Leave at least 6 rows for the log.
-	maxRows := max(1, min(8, m.h-len(out)-1-2-6))
+	maxRows := max(1, min(8, m.h-len(out)-2-2-6))
 	title := sSection.Render("NOW")
 	switch {
 	case m.finished != nil:
 		title += sDim.Render("  idle")
-	case len(m.active) == 0:
+	case len(busy) == 0:
 		title += sDim.Render("  starting …")
 	default:
-		title += sDim.Render(fmt.Sprintf("  %d station file(s) in progress", len(m.active)))
+		title += sDim.Render(fmt.Sprintf("  %d station file(s) in progress", len(busy)))
 	}
 	out = append(out, title)
 	lw := 0
-	for _, a := range m.active {
+	for _, a := range busy {
 		lw = max(lw, ansi.StringWidth(a.label))
 	}
 	lw = min(lw, max(16, m.w-60))
-	for i, a := range m.active {
-		if i == maxRows-1 && len(m.active) > maxRows {
-			out = append(out, sDim.Render(fmt.Sprintf("  … and %d more", len(m.active)-i)))
+	for i, a := range busy {
+		if i == maxRows-1 && len(busy) > maxRows {
+			out = append(out, sDim.Render(fmt.Sprintf("  … and %d more", len(busy)-i)))
 			break
 		}
 		label := ansi.Truncate(a.label, lw, "…")
 		label += repeat(" ", lw-ansi.StringWidth(label))
-		cut := sDim.Render(fmt.Sprintf("cut %d/%d tracks", a.cut, a.total))
-		if a.download {
+		done := sDim.Render(fmt.Sprintf("%d/%d tracks", a.cut, a.total))
+		switch {
+		case a.download:
 			f := ratio(a.have, a.size)
 			out = append(out, fmt.Sprintf("  %s %s  %s %3.0f%%  %s / %s  %s",
-				sBarOn.Render("↓"), label, bar(f, 14, sBarOn), 100*f, size(a.have), size(a.size), cut))
-		} else {
+				sBarOn.Render("↓"), label, bar(f, 14, sBarOn), 100*f, size(a.have), size(a.size), done))
+		case a.cutting:
 			f := ratio(int64(a.cut), int64(a.total))
-			out = append(out, fmt.Sprintf("  %s %s  %s %3.0f%%  %s",
-				sBarCut.Render("✂"), label, bar(f, 14, sBarCut), 100*f, cut))
+			out = append(out, fmt.Sprintf("  %s %s  %s %3.0f%%  %s  %s",
+				sBarCut.Render("✂"), label, bar(f, 14, sBarCut), 100*f, done, sDim.Render("cutting")))
+		default:
+			f := ratio(int64(a.cut), int64(a.total))
+			out = append(out, fmt.Sprintf("  %s %s  %s %3.0f%%  %s  %s",
+				sBarCut.Render("♪"), label, bar(f, 14, sBarCut), 100*f, done, sDim.Render(fmt.Sprintf("encoding %d", a.encoding))))
 		}
 	}
 	// Keep the section as tall as it has been, so the log does not jump.
-	shown := min(len(m.active), maxRows)
+	shown := min(len(busy), maxRows)
 	m.peak = min(max(m.peak, shown), maxRows)
 	if m.finished == nil {
 		for range m.peak - shown {
 			out = append(out, "")
 		}
+		var q []string
+		if waitEnc > 0 {
+			q = append(q, fmt.Sprintf("%d waiting for an MP3 encoder", waitEnc))
+		}
+		if n := len(m.active) - len(busy) - waitEnc; n > 0 {
+			q = append(q, fmt.Sprintf("%d getting ready", n))
+		}
+		if notStarted > 0 {
+			q = append(q, fmt.Sprintf("%d not started yet", notStarted))
+		}
+		if len(q) > 0 {
+			out = append(out, sDim.Render("  Queued: "+strings.Join(q, " · ")))
+		} else {
+			out = append(out, "")
+		}
 	}
 	return append(out, "")
+}
+
+// wrapParts splits each line of s at sep so that no line exceeds width.
+func wrapParts(s, sep string, width int) []string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		cur := ""
+		for _, p := range strings.Split(line, sep) {
+			switch {
+			case cur == "":
+				cur = p
+			case ansi.StringWidth(cur+sep+p) <= width:
+				cur += sep + p
+			default:
+				out = append(out, cur)
+				cur = p
+			}
+		}
+		out = append(out, cur)
+	}
+	return out
 }
 
 func bar(f float64, w int, on lipgloss.Style) string {

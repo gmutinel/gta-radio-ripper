@@ -56,3 +56,20 @@ func TestCredit(t *testing.T) {
 		}
 	}
 }
+
+func TestCompact(t *testing.T) {
+	for _, tc := range []struct{ cols, lines int }{{100, 1}, {60, 2}} {
+		plain := ansi.ReplaceAllString(Compact("1.2.3", tc.cols), "")
+		if got := strings.Count(plain, "\n"); got != tc.lines {
+			t.Errorf("Compact(%d) has %d lines, want %d: %q", tc.cols, got, tc.lines, plain)
+		}
+		for _, l := range strings.Split(strings.TrimSuffix(plain, "\n"), "\n") {
+			if n := utf8.RuneCountInString(l); n > tc.cols {
+				t.Errorf("Compact(%d) line is %d columns: %q", tc.cols, n, l)
+			}
+		}
+		if !strings.Contains(plain, "v1.2.3 made by Vash for fun") || strings.Contains(plain, "Jack") {
+			t.Errorf("Compact(%d) = %q, want the author credit and no friend credit", tc.cols, plain)
+		}
+	}
+}

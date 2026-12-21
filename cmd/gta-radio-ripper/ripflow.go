@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gmutinel/gta-radio-ripper/internal/catalog"
@@ -138,6 +139,7 @@ func execute(ctx context.Context, s *session, plan *rip.Plan, u *ui.UI) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	prog := rip.NewProgress(u.Log)
+	u.Settings = settingsSummary(s)
 	u.Start(prog, cancel)
 	err := s.Run(ctx, plan, prog)
 	stopped := ctx.Err() != nil
@@ -167,6 +169,40 @@ func execute(ctx context.Context, s *session, plan *rip.Plan, u *ui.UI) error {
 		err = fmt.Errorf("%d track(s) failed", prog.TracksFailed.Load())
 	}
 	return err
+}
+
+// settingsSummary describes the options of a run in two short lines.
+func settingsSummary(s *session) string {
+	o := s.Opt
+	onOff := func(b bool) string {
+		if b {
+			return "on"
+		}
+		return "off"
+	}
+	format := "M4A (lossless)"
+	if o.Format == "mp3" {
+		format = fmt.Sprintf("MP3 V%d, %d encoders", o.MP3Quality, o.Encoders)
+	}
+	covers := map[string]string{"embed": "embedded", "file": "folder image", "both": "embedded + folder image", "none": "none"}[o.CoverMode]
+	parts := []string{
+		"Format: " + format,
+		"Covers: " + covers,
+		"Playlists: " + onOff(o.Playlists),
+		"Intros: " + onOff(o.Intro),
+		"Keep sources: " + onOff(o.KeepSources),
+		fmt.Sprintf("Downloads: %d at a time", o.Downloads),
+	}
+	if o.Force {
+		parts = append(parts, "Force re-rip")
+	}
+	if o.IgnoreSkip {
+		parts = append(parts, "Skip list ignored")
+	}
+	if o.ExcludeTitle != nil {
+		parts = append(parts, "Excluding /"+o.ExcludeTitle.String()+"/")
+	}
+	return strings.Join(parts, " · ") + "\nOutput: " + o.OutDir
 }
 
 // prepareCache creates the cache folder, moving a cache left by the old

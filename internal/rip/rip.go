@@ -248,6 +248,7 @@ func (r *Ripper) Run(ctx context.Context, plan *Plan, prog *Progress) error {
 	var failMu sync.Mutex
 	var failed []string
 	for _, j := range jobs {
+		enc.waitRoom(ctx)
 		select {
 		case dlSlots <- struct{}{}:
 		case <-ctx.Done():
@@ -286,7 +287,11 @@ func (r *Ripper) Run(ctx context.Context, plan *Plan, prog *Progress) error {
 	}
 	if len(failed) > 0 {
 		sort.Strings(failed)
-		return fmt.Errorf("%d source(s) failed: %s", len(failed), strings.Join(failed, ", "))
+		n := len(failed)
+		if n > 5 {
+			failed = append(failed[:5], fmt.Sprintf("and %d more (see the log)", n-5))
+		}
+		return fmt.Errorf("%d source(s) failed: %s", n, strings.Join(failed, ", "))
 	}
 	return nil
 }
@@ -309,6 +314,12 @@ func (r *Ripper) runJob(ctx context.Context, j *Job, prog *Progress, enc *encode
 	label := jobLabel(r.Cat, j)
 	act := prog.begin(j.YT, label, j.Info.Size, j.Pending())
 	defer prog.end(j.YT)
+	// Tracks cut or encoded but never committed (failed or stopped run) must
+	// not keep counting towards the progress.
+	defer func() {
+		cancel()
+		prog.ready(act, -act.ready.Load())
+	}()
 
 	covers := map[string]*cover.Cover{}
 	if r.Opt.CoverMode != "none" {
@@ -389,17 +400,21 @@ func (r *Ripper) runJob(ctx context.Context, j *Job, prog *Progress, enc *encode
 	}
 	sort.SliceStable(pendingOuts, func(a, b int) bool { return pendingOuts[a].Seg.Start < pendingOuts[b].Seg.Start })
 
-	cutAll := func(count bool) ([]*encodeTask, []*Output, error) {
-		var tasks []*encodeTask
+	// MP3 encodes are submitted as soon as each track is cut, so the encoders
+	// work while the source is still downloading.
+	var tasks []*encodeTask
+	cutAll := func(count bool) ([]*Output, error) {
+		act.Cutting.Store(true)
+		defer act.Cutting.Store(false)
 		var ok []*Output
 		for _, o := range pendingOuts {
 			t, err := r.cut(ctx, tr, g, o, covers[o.Station.Key()])
 			if err != nil {
 				if ctx.Err() != nil {
 					if derr := waitErr(dlErr); derr != nil {
-						return nil, nil, derr
+						return nil, derr
 					}
-					return nil, nil, ctx.Err()
+					return nil, ctx.Err()
 				}
 				prog.log(EvWarn, fmt.Sprintf("%s: %v", o.Rel, err))
 				if count {
@@ -408,17 +423,18 @@ func (r *Ripper) runJob(ctx context.Context, j *Job, prog *Progress, enc *encode
 				continue
 			}
 			if t != nil {
+				t.ctx, t.act = ctx, act
 				tasks = append(tasks, t)
+				enc.submit(t)
 				continue
 			}
 			ok = append(ok, o)
-			if count {
-				act.Cut.Add(1)
-			}
+			act.Cut.Add(1)
+			prog.ready(act, 1)
 		}
-		return tasks, ok, nil
+		return ok, nil
 	}
-	tasks, ok, err := cutAll(true)
+	ok, err := cutAll(true)
 	if err != nil {
 		return err
 	}
@@ -428,41 +444,49 @@ func (r *Ripper) runJob(ctx context.Context, j *Job, prog *Progress, enc *encode
 	if g.Generation() != gen {
 		// The source was re-downloaded under us: redo every cut from verified data.
 		prog.log(EvWarn, label+": source re-downloaded, re-cutting")
-		if tasks, ok, err = cutAll(false); err != nil {
+		stale := tasks
+		tasks = nil
+		for _, t := range stale {
+			t.wait(ctx) // they share temp files with the new cuts
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		prog.ready(act, -act.ready.Load())
+		act.Cut.Store(0)
+		if ok, err = cutAll(false); err != nil {
 			return err
 		}
 	}
 
 	written := 0
-	for _, o := range ok {
+	commit := func(o *Output) error {
 		if err := r.State.Mark(o.Rel, o.Key); err != nil {
 			return err
 		}
 		o.Cached = true
 		written++
+		prog.ready(act, -1)
 		prog.TracksDone.Add(1)
+		return nil
+	}
+	for _, o := range ok {
+		if err := commit(o); err != nil {
+			return err
+		}
 	}
 	closeSrc()
-	if len(tasks) > 0 {
-		for _, t := range tasks {
-			enc.submit(t)
+	for _, t := range tasks {
+		if err := t.wait(ctx); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			prog.log(EvWarn, fmt.Sprintf("%s: encode: %v", t.out.Rel, err))
+			prog.TracksFailed.Add(1)
+			continue
 		}
-		for _, t := range tasks {
-			if err := t.wait(ctx); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				prog.log(EvWarn, fmt.Sprintf("%s: encode: %v", t.out.Rel, err))
-				prog.TracksFailed.Add(1)
-				continue
-			}
-			if err := r.State.Mark(t.out.Rel, t.out.Key); err != nil {
-				return err
-			}
-			t.out.Cached = true
-			act.Cut.Add(1)
-			written++
-			prog.TracksDone.Add(1)
+		if err := commit(t.out); err != nil {
+			return err
 		}
 	}
 

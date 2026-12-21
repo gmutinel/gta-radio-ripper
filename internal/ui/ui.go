@@ -20,6 +20,9 @@ import (
 type UI struct {
 	// Header is shown on top of the full-screen view.
 	Header string
+	// Settings is a short description of the chosen options, shown under
+	// the header.
+	Settings string
 	// Hold keeps the final view on screen until the user presses Enter.
 	Hold bool
 
@@ -85,6 +88,9 @@ func (u *UI) Start(prog *rip.Progress, cancel context.CancelFunc) {
 	u.prog = prog
 	u.done = make(chan struct{})
 	if !u.tty {
+		if u.Settings != "" {
+			fmt.Fprintln(u.out, u.Settings)
+		}
 		u.stop = make(chan struct{})
 		u.lastLog = time.Now()
 		go u.plainLoop()
@@ -158,11 +164,16 @@ func (u *UI) Problems() []string {
 type sample struct {
 	t     time.Time
 	bytes int64
-	done  int64
+	done  float64
 }
 
-// rates keeps a sliding window of samples to compute current speeds.
-type rates struct{ samples []sample }
+// rates keeps a sliding window of samples to compute current speeds and a
+// smoothed ETA.
+type rates struct {
+	samples []sample
+	eta     float64 // seconds, smoothed; <0 until known
+	etaAt   time.Time
+}
 
 // stats is a snapshot of the overall progress.
 type stats struct {
@@ -178,8 +189,13 @@ type stats struct {
 	sourcesTotal          int64
 	sourcesDone           int64
 	sourcesFailed         int64
-	encoding              int64
+	encQueued, encRunning int64
 }
+
+const (
+	bpsWindow = 8 * time.Second
+	tpsWindow = 60 * time.Second
+)
 
 func (r *rates) stats(p *rip.Progress, now time.Time, final bool) stats {
 	s := stats{
@@ -187,53 +203,102 @@ func (r *rates) stats(p *rip.Progress, now time.Time, final bool) stats {
 		tracksTotal: p.TracksTotal.Load(), tracksDone: p.TracksDone.Load(),
 		tracksFailed: p.TracksFailed.Load(), tracksCached: p.TracksCached.Load(),
 		sourcesTotal: p.SourcesTotal.Load(), sourcesDone: p.SourcesDone.Load(),
-		sourcesFailed: p.SourcesFailed.Load(), encoding: p.EncodeQueued.Load(),
+		sourcesFailed: p.SourcesFailed.Load(),
+		encQueued:     p.EncodeQueued.Load(), encRunning: p.EncodeRunning.Load(),
 		elapsed: now.Sub(p.Start),
 	}
-	cur := sample{now, s.bytesDone, s.tracksDone}
+	// Progress is measured in tracks only: bytes say nothing about the
+	// cutting and encoding still to do. Ready tracks are finished but their
+	// station is not committed yet.
+	finished := float64(s.tracksDone+s.tracksFailed) + float64(max(0, p.TracksReady.Load()))
+	s.tracksDone += max(0, p.TracksReady.Load())
+	if s.tracksTotal > 0 {
+		s.frac = min(1, finished/float64(s.tracksTotal))
+	} else {
+		s.frac = 1
+	}
+
+	cur := sample{now, s.bytesDone, finished}
 	r.samples = append(r.samples, cur)
 	cut := 0
-	for cut < len(r.samples)-1 && now.Sub(r.samples[cut].t) > 8*time.Second {
+	for cut < len(r.samples)-1 && now.Sub(r.samples[cut].t) > tpsWindow {
 		cut++
 	}
 	r.samples = r.samples[cut:]
-	first := r.samples[0]
-	var tps float64
-	if dt := now.Sub(first.t).Seconds(); dt > 0.5 {
-		s.bps = float64(cur.bytes-first.bytes) / dt
-		tps = float64(cur.done-first.done) / dt
+	// Download speed over the last few seconds.
+	for i := range r.samples {
+		if now.Sub(r.samples[i].t) <= bpsWindow {
+			if dt := now.Sub(r.samples[i].t).Seconds(); dt > 0.5 {
+				s.bps = float64(cur.bytes-r.samples[i].bytes) / dt
+			}
+			break
+		}
 	}
-	if el := s.elapsed.Seconds(); s.bps <= 0 && el > 1 && !final {
+	if el := s.elapsed.Seconds(); s.bps <= 0 && el > 1 && !final && s.bytesDone < s.bytesTotal {
 		s.bps = float64(cur.bytes) / el
 	}
 
-	finished := s.tracksDone + s.tracksFailed
-	switch {
-	case s.bytesTotal > 0 && s.bytesDone < s.bytesTotal:
-		s.frac = 0.9*float64(s.bytesDone)/float64(s.bytesTotal) + 0.1*ratio(finished, s.tracksTotal)
-	case s.tracksTotal > 0 && s.bytesTotal == 0:
-		s.frac = ratio(finished, s.tracksTotal)
-	case s.tracksTotal > 0:
-		s.frac = 0.9 + 0.1*ratio(finished, s.tracksTotal)
-	default:
-		s.frac = 1
-	}
-	s.eta = "--:--"
-	switch {
-	case final || (s.tracksTotal > 0 && finished >= s.tracksTotal):
-		s.eta = "0:00"
-	case s.bytesTotal > s.bytesDone && s.bps > 0:
-		s.eta = dur(time.Duration(float64(s.bytesTotal-s.bytesDone) / s.bps * float64(time.Second)))
-	case s.tracksTotal > finished && tps > 0:
-		s.eta = dur(time.Duration(float64(s.tracksTotal-finished) / tps * float64(time.Second)))
-	}
+	s.eta = r.updateETA(now, s, finished, final)
 	return s
 }
 
+// updateETA blends the track rate of the last minute with the average of the
+// whole run, then smooths the result so it counts down steadily instead of
+// jumping with every finished station.
+func (r *rates) updateETA(now time.Time, s stats, finished float64, final bool) string {
+	left := float64(s.tracksTotal) - finished
+	if final || left <= 0 {
+		r.eta = 0
+		return "0:00"
+	}
+	if r.etaAt.IsZero() {
+		r.eta = -1
+		r.etaAt = now
+	}
+	if now.Sub(r.etaAt) < time.Second {
+		if r.eta < 0 {
+			return "--:--"
+		}
+		return dur(time.Duration(r.eta * float64(time.Second)))
+	}
+	dt := now.Sub(r.etaAt).Seconds()
+	r.etaAt = now
+
+	el := s.elapsed.Seconds()
+	var rate float64
+	if el > 0 {
+		rate = finished / el
+	}
+	first := r.samples[0]
+	if span := now.Sub(first.t).Seconds(); span >= 10 {
+		if recent := (finished - first.done) / span; recent > 0 {
+			rate = 0.7*recent + 0.3*rate
+		}
+	}
+	if rate <= 0 || el < 5 {
+		if r.eta >= 0 {
+			r.eta = max(0, r.eta-dt)
+		}
+	} else {
+		raw := left / rate
+		if r.eta < 0 {
+			r.eta = raw
+		} else {
+			// Count down, then move a little towards the new estimate.
+			r.eta = max(0, r.eta-dt)
+			r.eta += (raw - r.eta) * min(1, 0.08*dt)
+		}
+	}
+	if r.eta < 0 {
+		return "--:--"
+	}
+	return dur(time.Duration(r.eta * float64(time.Second)))
+}
+
 func (s stats) plain() string {
-	return fmt.Sprintf("Stations %d/%d (%d failed) | Tracks %d/%d (%d failed, %d already done) | %5.1f%%  %s / %s  %s/s  elapsed %s  ETA %s",
-		s.sourcesDone, s.sourcesTotal, s.sourcesFailed, s.tracksDone, s.tracksTotal, s.tracksFailed, s.tracksCached,
-		100*s.frac, size(s.bytesDone), size(s.bytesTotal), size(int64(s.bps)), dur(s.elapsed), s.eta)
+	return fmt.Sprintf("Tracks %d/%d (%d failed, %d already done) | %5.1f%%  ETA %s | Stations %d/%d (%d failed) | %s / %s  %s/s  elapsed %s",
+		s.tracksDone, s.tracksTotal, s.tracksFailed, s.tracksCached, 100*s.frac, s.eta,
+		s.sourcesDone, s.sourcesTotal, s.sourcesFailed, size(s.bytesDone), size(s.bytesTotal), size(int64(s.bps)), dur(s.elapsed))
 }
 
 func ratio(a, b int64) float64 {

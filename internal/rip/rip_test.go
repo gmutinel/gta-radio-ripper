@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -212,5 +213,40 @@ func TestRipResumeDedupe(t *testing.T) {
 	r = newRipper(t, srv.URL, out, srv.Client())
 	if _, prog, err = run(t, r); err != nil || prog.TracksDone.Load() != 1 {
 		t.Fatalf("re-rip deleted file: done=%d err=%v", prog.TracksDone.Load(), err)
+	}
+}
+
+func TestRipMP3EncodesWhileDownloading(t *testing.T) {
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	data, err := os.ReadFile("../mp4/testdata/sweep.m4a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := &fakeSite{data: data, etag: `"sweep"`}
+	srv := httptest.NewServer(site)
+	defer srv.Close()
+	out := t.TempDir()
+	r := newRipper(t, srv.URL, out, srv.Client())
+	r.Opt.Format, r.Opt.MP3Quality, r.Opt.Encoders, r.Opt.FFmpeg = "mp3", 5, 3, ff
+	_, prog, err := run(t, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prog.TracksDone.Load() != 8 || prog.TracksFailed.Load() != 0 {
+		t.Fatalf("done=%d failed=%d", prog.TracksDone.Load(), prog.TracksFailed.Load())
+	}
+	if n, q, run := prog.TracksReady.Load(), prog.EncodeQueued.Load(), prog.EncodeRunning.Load(); n != 0 || q != 0 || run != 0 {
+		t.Fatalf("left over: ready=%d queued=%d running=%d", n, q, run)
+	}
+	for _, game := range []string{"Game One", "Game - Two"} {
+		if fi, err := os.Stat(filepath.Join(out, game, "Station", "01 - Art — One.mp3")); err != nil || fi.Size() == 0 {
+			t.Fatalf("%s: mp3 missing: %v", game, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(r.Opt.CacheDir, "tmp", "*")); len(left) != 0 {
+		t.Fatalf("temp files left: %v", left)
 	}
 }
