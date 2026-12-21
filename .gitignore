@@ -1,10 +1,13 @@
 # Rip output and cache (sources, state, covers, catalog snapshot)
 /out/
 .gtarip/
+.gta-radio-ripper/
 
 # Build artifacts
 /gtarip
 /gtarip.exe
+/gta-radio-ripper
+/gta-radio-ripper.exe
 /dist/
 
 # Temporary / partial files

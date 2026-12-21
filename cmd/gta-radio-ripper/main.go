@@ -22,6 +22,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/gmutinel/gta-radio-ripper/internal/banner"
 	"github.com/gmutinel/gta-radio-ripper/internal/catalog"
 	"github.com/gmutinel/gta-radio-ripper/internal/rip"
 	"github.com/gmutinel/gta-radio-ripper/internal/ui"
@@ -139,7 +140,7 @@ func run(ctx context.Context, args []string) int {
 	case "version", "--version", "-v":
 		fmt.Printf("%s %s (%s, %s/%s)\n", binName, version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	case "help", "-h", "--help":
-		printBanner(os.Stdout)
+		printBanner(os.Stdout, false)
 		fmt.Print(usageText())
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usageText())
@@ -152,7 +153,7 @@ func run(ctx context.Context, args []string) int {
 		return 0
 	case errors.Is(err, errUsage):
 		return 2
-	case ctx.Err() != nil:
+	case ctx.Err() != nil, errors.Is(err, context.Canceled):
 		fmt.Fprintln(os.Stderr, "\nInterrupted. Run the same command again to resume.")
 		return 130
 	default:
@@ -503,6 +504,7 @@ func cmdRip(ctx context.Context, args []string, dryRun bool) error {
 	defer sess.Close()
 
 	u := ui.New(noProgress)
+	u.Header = banner.Compact(version, termWidth())
 	plan, sum, err := planStations(ctx, sess, sts, u)
 	if err != nil {
 		return err

@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # Go modules: security updates only (open-pull-requests-limit: 0 turns off
+  # routine version bumps); they are merged automatically once CI passes.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: daily
+    open-pull-requests-limit: 0
+    labels: [dependencies, security]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
+    labels: [dependencies]

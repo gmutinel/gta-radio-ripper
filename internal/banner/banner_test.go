@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\`)
 
 func TestTitle(t *testing.T) {
 	for i, row := range pixels {
@@ -35,14 +35,24 @@ func TestTitle(t *testing.T) {
 }
 
 func TestCredit(t *testing.T) {
-	wide := ansi.ReplaceAllString(Credit(120), "")
-	if strings.Count(wide, "\n") != 1 || !strings.Contains(wide, SiteURL) || !strings.Contains(wide, "Jack ♥") {
-		t.Errorf("wide credit = %q", wide)
-	}
-	if n := utf8.RuneCountInString(strings.TrimSuffix(wide, "\n")); n > 79 {
-		t.Errorf("credit line is %d columns, does not fit under the title", n)
-	}
-	if strings.Count(Credit(40), "\n") != 2 {
-		t.Errorf("narrow credit should wrap: %q", Credit(40))
+	for _, tc := range []struct{ cols, lines int }{{120, 1}, {80, 2}, {60, 3}} {
+		out := Credit(tc.cols, "1.2.3")
+		plain := ansi.ReplaceAllString(out, "")
+		if got := strings.Count(plain, "\n"); got != tc.lines {
+			t.Errorf("Credit(%d) has %d lines, want %d: %q", tc.cols, got, tc.lines, plain)
+		}
+		for _, l := range strings.Split(strings.TrimSuffix(plain, "\n"), "\n") {
+			if n := utf8.RuneCountInString(l); n > tc.cols {
+				t.Errorf("Credit(%d) line is %d columns: %q", tc.cols, n, l)
+			}
+		}
+		for _, want := range []string{"v1.2.3 made by Vash for fun", SiteURL, "Jack ♥"} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("Credit(%d) misses %q: %q", tc.cols, want, plain)
+			}
+		}
+		if !strings.Contains(out, Link(RepoURL, "")[:len(RepoURL)+5]) {
+			t.Errorf("Credit(%d) does not link the author to the repository", tc.cols)
+		}
 	}
 }

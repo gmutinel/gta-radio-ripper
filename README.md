@@ -1,18 +1,23 @@
-# GTA Radio Ripper
+# <img src="docs/icon.png" width="48" align="top" alt=""> GTA Radio Ripper
 
 Rip the radio stations of every GTA game from **[gtamusic.fun](https://gtamusic.fun/)** and split them into properly tagged tracks, with cover art and playlists.
 
-*Inspired by my friend Jack ♥*
+> **The goal is simple: have all the GTA radio music offline**, as a normal music library you can play anywhere: phone, car, music player, no connection needed.
+>
+> Ideas, fixes and new features are very welcome. Open an issue or a pull request, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+*Made by [Vash](https://github.com/gmutinel/gta-radio-ripper) for fun · inspired by my friend Jack ♥*
 
 ![GTA Radio Ripper on Windows](docs/windows-menu.png)
 
-- **Double-click and go**: it opens in a terminal with a menu. Pick the games or stations, press Enter, done.
+- **Double-click and go**: it opens in a terminal with a menu. Choose *Rip everything*, or pick games and stations, press Enter, done.
 - **Native and self-contained**: one executable for Windows, macOS and Linux. Downloading and splitting need no external tools.
 - **Lossless by default**: `.m4a` tracks are a remux of the original AAC, with no re-encoding. Cuts are sample-accurate thanks to MP4 edit lists and `iTunSMPB`.
 - **Fast**: tracks are split while their station is still downloading, and several stations download in parallel.
 - **Resumable**: stop it anytime (Ctrl+C, closing the window, network loss). Next time it continues where it stopped. Interrupted downloads resume with HTTP ranges, finished files are checked against the server MD5, and finished tracks are never redone.
 - **Covers**: HD station logo, falling back to the station logo and then to the game cover. Covers are embedded in the tags and saved as `cover.jpg`, and you can supply your own.
-- **Smart**: stations shared between games (GTA V / GTA Online) are downloaded only once. Live progress shows percentages, speed and ETA.
+- **Smart**: stations shared between games (GTA V / GTA Online) are downloaded only once.
+- **Clear progress**: a full-screen view with overall progress, speed and ETA on top, the files in progress below, and a scrollable log of what happened.
 
 ## Download
 
@@ -24,16 +29,31 @@ Get the executable for your system from the [Releases](https://github.com/gmutin
 | macOS Apple Silicon | `gta-radio-ripper-macos-arm64` |
 | macOS Intel | `gta-radio-ripper-macos-amd64` |
 | Linux (64-bit) | `gta-radio-ripper-linux-amd64` |
+| Linux (ARM 64-bit, e.g. Raspberry Pi) | `gta-radio-ripper-linux-arm64` |
+
+`SHA256SUMS.txt` lists the checksums of every file.
 
 **Windows**: double-click the `.exe`. SmartScreen may warn you because the file isn't signed: click *More info → Run anyway*.
 
-**macOS**: downloaded binaries are quarantined by Gatekeeper. Open Terminal in the download folder and run:
+**macOS**: the binaries aren't notarized by Apple (that needs a paid Apple Developer account), so a file downloaded with a browser is blocked by Gatekeeper ("can't be opened" / "Apple could not verify…"). The simplest way around it is to download it from Terminal, which doesn't mark the file as quarantined:
 
 ```sh
-xattr -d com.apple.quarantine gta-radio-ripper-macos-arm64
+# Apple Silicon (M1/M2/M3/M4…). On an Intel Mac use gta-radio-ripper-macos-amd64
+curl -L -o gta-radio-ripper https://github.com/gmutinel/gta-radio-ripper/releases/latest/download/gta-radio-ripper-macos-arm64
+chmod +x gta-radio-ripper
+./gta-radio-ripper
+```
+
+If you already downloaded it with the browser, remove the quarantine flag instead:
+
+```sh
+cd ~/Downloads
 chmod +x gta-radio-ripper-macos-arm64
+xattr -d com.apple.quarantine gta-radio-ripper-macos-arm64
 ./gta-radio-ripper-macos-arm64
 ```
+
+Or, without Terminal: try to open it once, then go to *System Settings → Privacy & Security*, scroll down and click *Open Anyway* (on macOS 15 Sequoia and later, Control-click → Open no longer skips the check). Not sure which Mac you have? Apple menu → *About This Mac*: "Chip Apple M…" means arm64, "Processor Intel" means amd64.
 
 **Linux**: `chmod +x gta-radio-ripper-linux-amd64` and run it from a terminal.
 
@@ -43,15 +63,23 @@ Run it without arguments (or double-click it) to get the menu:
 
 | Menu entry | What it does |
 |---|---|
-| Rip stations | pick one or more games, then the stations (all are preselected), then format/covers/extras, then confirm |
 | Rip everything | the whole catalog (~3,500 tracks, ~12 GB of downloads) |
+| Rip stations | pick the games, then the stations (everything is preselected, untick what you don't want), then format/covers/extras, then confirm |
 | Resume last rip | appears when the last rip didn't finish; continues it |
 | Browse catalog | games → stations → tracklist with timestamps |
 | Update catalog from gtamusic.fun | refreshes the local catalog snapshot |
 | Settings | output folder, parallel downloads, format, MP3 quality, covers, intro, playlists |
 | Open output folder | opens it in Explorer / Finder / your file manager |
 
-Use ↑/↓ to move, Space or `x` to toggle, `/` to filter, Enter to confirm, Esc to go back. Ctrl+C during a rip stops it cleanly and returns to the menu. Pick the same stations again, or *Resume last rip*, to continue.
+Use ↑/↓ to move, Space or `x` to toggle, Ctrl+A to select all/none, `/` to filter, Enter to confirm, Esc to go back. Long lists scroll: the hint under the title shows how many entries are visible.
+
+While ripping, the screen is split into three parts:
+
+- **Overall**: total progress bar, downloaded size, speed, elapsed time, ETA, stations and tracks done;
+- **Now**: the station files being downloaded and cut right now;
+- **Log**: what happened, newest first. Scroll it with ↑/↓, PgUp/PgDn, Home/End or the mouse wheel.
+
+Ctrl+C stops the rip cleanly (finished tracks are kept) and returns to the menu. Choose *Resume last rip*, or pick the same stations again, to continue.
 
 Choices are remembered in a small config file:
 
@@ -64,9 +92,9 @@ Choices are remembered in a small config file:
 | | |
 |---|---|
 | ![Main menu](docs/unix-menu.png) | ![Picking stations](docs/unix-stations.png) |
-| **Main menu** | **Picking stations** (talk stations unticked) |
+| **Main menu** | **Picking stations** (all preselected, talk stations unticked) |
 | ![Ripping](docs/unix-ripping.png) | ![Done](docs/unix-done.png) |
-| **Ripping**: tracks are cut while the stations download | **Done**: 285 tracks from 18 stations (12 s on a fast connection) |
+| **Ripping**: tracks are cut while the stations download | **Done**: summary, the log stays scrollable |
 
 ## Output
 
@@ -142,14 +170,21 @@ You need Go ≥ 1.26. CGO isn't needed, so every target cross-compiles from any 
 go test ./...
 go build -o gta-radio-ripper ./cmd/gta-radio-ripper
 
-# release builds
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=1.0.0" -o dist/gta-radio-ripper.exe              ./cmd/gta-radio-ripper
-GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=1.0.0" -o dist/gta-radio-ripper-macos-arm64     ./cmd/gta-radio-ripper
-GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=1.0.0" -o dist/gta-radio-ripper-macos-amd64     ./cmd/gta-radio-ripper
-GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=1.0.0" -o dist/gta-radio-ripper-linux-amd64     ./cmd/gta-radio-ripper
+# all release binaries + SHA256SUMS.txt into dist/ (bash, e.g. Git Bash on Windows)
+bash .github/build.sh 1.2.3
 ```
 
-In PowerShell set the variables first: `$env:GOOS='darwin'; $env:GOARCH='arm64'; go build ...`.
+To build a single target by hand, set `GOOS`/`GOARCH` (in PowerShell: `$env:GOOS='darwin'; $env:GOARCH='arm64'; go build ...`).
+
+The Windows icon, manifest and version info come from `cmd/gta-radio-ripper/rsrc_windows_*.syso`, generated by [go-winres](https://github.com/tc-hib/go-winres) from [cmd/gta-radio-ripper/winres](cmd/gta-radio-ripper/winres). `build.sh` regenerates them with the release version. The icon itself is drawn from the banner pixel art by [tools/icon/gen.py](tools/icon/gen.py).
+
+macOS binaries are ad-hoc signed by the Go linker (required on Apple Silicon) but not notarized. See [Download](#download) for how to open them.
+
+### Continuous integration and releases
+
+- **CI** ([ci.yml](.github/workflows/ci.yml)): on every push and pull request, `gofmt`, `go vet` and `go test` on Linux, Windows and macOS, plus a cross-compile of every binary (downloadable as a workflow artifact).
+- **Release** ([release.yml](.github/workflows/release.yml)): pushing a tag like `v1.2.3` builds everything and attaches it to a **draft** release with generated notes. Check it on GitHub, then press *Publish*.
+- **Dependabot** ([dependabot.yml](.github/dependabot.yml)): security updates for Go modules are merged automatically once CI passes. GitHub Actions versions are bumped monthly in one grouped PR.
 
 ### The title art
 
@@ -168,4 +203,12 @@ python tools/banner/gen.py --font "path/to/Pricedown Bl.otf"
 ## Credits
 
 - Audio and tracklists: **[gtamusic.fun](https://gtamusic.fun/)**, which collects publicly available sources. All music and station content belongs to their respective owners, Rockstar Games and the artists. This tool only downloads publicly accessible files, for personal use.
-- Inspired by my friend Jack ♥
+- Made by [Vash](https://github.com/gmutinel/gta-radio-ripper) for fun, inspired by my friend Jack ♥
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE) for the code. The music and station content are not covered and belong to their respective owners.

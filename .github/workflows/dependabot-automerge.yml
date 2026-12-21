@@ -1,0 +1,23 @@
+name: Dependabot auto-merge
+
+# Security updates for Go modules are merged as soon as the required CI
+# checks pass (auto-merge waits for the branch rules on master).
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@v2
+      - name: Enable auto-merge
+        if: steps.meta.outputs.package-ecosystem == 'go_modules'
+        run: gh pr merge --auto --squash "$PR"
+        env:
+          PR: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ github.token }}

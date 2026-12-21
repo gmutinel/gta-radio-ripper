@@ -346,6 +346,11 @@ func (r *Ripper) runJob(ctx context.Context, j *Job, prog *Progress, enc *encode
 	dlErr := make(chan error, 1)
 	if need {
 		act.Download.Store(true)
+		if have > 0 {
+			prog.log(EvInfo, fmt.Sprintf("↓ %s: resuming download at %s / %s", label, sizeStr(have), sizeStr(j.Info.Size)))
+		} else {
+			prog.log(EvInfo, fmt.Sprintf("↓ %s: downloading %s (%d tracks)", label, sizeStr(j.Info.Size), j.Pending()))
+		}
 		go func() {
 			err := r.DL.Fetch(ctx, g, path, j.URL, j.Info, have, func(d int64) {
 				act.Have.Add(d)
@@ -354,12 +359,15 @@ func (r *Ripper) runJob(ctx context.Context, j *Job, prog *Progress, enc *encode
 			act.Download.Store(false)
 			if err != nil {
 				cancel() // cutters must see cancellation before the read error
+			} else {
+				prog.log(EvInfo, fmt.Sprintf("↓ %s: download complete", label))
 			}
 			g.Finish(err)
 			release()
 			dlErr <- err
 		}()
 	} else {
+		prog.log(EvInfo, fmt.Sprintf("✂ %s: source cached, cutting %d tracks", label, j.Pending()))
 		release()
 		dlErr <- nil
 	}

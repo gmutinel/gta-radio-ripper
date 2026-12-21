@@ -64,3 +64,19 @@ func TestSegmentsSkipAndIntro(t *testing.T) {
 		t.Errorf("no intro expected when first track starts at 0: %+v", segs)
 	}
 }
+
+func TestSortGamesByRelease(t *testing.T) {
+	c := &Catalog{Games: []*Game{
+		{ID: "vi", Year: 2026}, {ID: "new", Year: 2027}, {ID: "sa", Year: 2004},
+		{ID: "advance", Year: 2004}, {ID: "london", Year: 1999}, {ID: "gta2", Year: 1999},
+	}}
+	c.sortGames()
+	var got []string
+	for _, g := range c.Games {
+		got = append(got, g.ID)
+	}
+	want := []string{"london", "gta2", "sa", "advance", "vi", "new"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
+	}
+}

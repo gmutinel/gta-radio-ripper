@@ -107,7 +107,42 @@ func Load(path string) (*Catalog, error) {
 	if c.Schema != SchemaVer {
 		return nil, fmt.Errorf("%s: unsupported schema %d (run update)", path, c.Schema)
 	}
+	c.sortGames()
 	return &c, nil
+}
+
+// releases holds first worldwide release dates (Wikipedia), used to order games
+// chronologically; unknown games fall back to January 1st of their year.
+var releases = map[string]string{
+	"gta1":    "1997-11-28",
+	"london":  "1999-03-31",
+	"gta2":    "1999-10-22",
+	"gta3":    "2001-10-22",
+	"vc":      "2002-10-27",
+	"sa":      "2004-10-26",
+	"advance": "2004-10-26",
+	"lcs":     "2005-10-24",
+	"vcs":     "2006-10-31",
+	"iv":      "2008-04-29",
+	"ctw":     "2009-03-17",
+	"v":       "2013-09-17",
+	"online":  "2013-10-01",
+	"vi":      "2026-11-19",
+}
+
+// Released returns the game's first release date as YYYY-MM-DD.
+func (g *Game) Released() string {
+	if d, ok := releases[g.ID]; ok {
+		return d
+	}
+	if g.Year > 0 {
+		return fmt.Sprintf("%04d-01-01", g.Year)
+	}
+	return "9999-12-31"
+}
+
+func (c *Catalog) sortGames() {
+	sort.SliceStable(c.Games, func(i, j int) bool { return c.Games[i].Released() < c.Games[j].Released() })
 }
 
 func (c *Catalog) Save(path string) error {
@@ -243,6 +278,7 @@ func Parse(bundle, tracklists string) (*Catalog, error) {
 			c.Warnings = append(c.Warnings, s.Key()+": tracklist not sorted, reordered")
 		}
 	}
+	c.sortGames()
 	return c, nil
 }
 

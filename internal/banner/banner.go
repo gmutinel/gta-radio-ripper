@@ -8,6 +8,8 @@ import (
 
 const (
 	SiteURL = "https://gtamusic.fun/"
+	RepoURL = "https://github.com/gmutinel/gta-radio-ripper"
+	Author  = "Vash"
 	Credits = "inspired by my friend Jack"
 )
 
@@ -58,17 +60,60 @@ func Title(cols int) string {
 	return b.String()
 }
 
-// Credit returns the source and credits line(s) shown under the title.
-func Credit(cols int) string {
+// Credit returns the version, author, source and credits line(s) shown under
+// the title, wrapped to cols. The author name is an OSC 8 hyperlink to the
+// repository (terminals without support just show the name).
+func Credit(cols int, version string) string {
+	sep := fg(grey) + "  ·  " + reset
+	made := Version(version) + " made by "
+	by := fg(grey) + made + Link(RepoURL, fg(yellow)+"\x1b[4m"+Author+reset) + fg(grey) + " for fun" + reset
 	site := fg(grey) + "audio & tracklists: " + fg(yellow) + "\x1b[4m" + SiteURL + reset
 	jack := fg(grey) + Credits + " " + fg(magenta) + "♥" + reset
-	if cols < 20+len(SiteURL)+5+len(Credits)+2 {
-		return site + "\n" + jack + "\n"
+	byW := len(made) + len(Author) + len(" for fun")
+	siteW := len("audio & tracklists: ") + len(SiteURL)
+	jackW := len(Credits) + 2
+	switch {
+	case cols >= byW+3+siteW+5+jackW:
+		return by + fg(grey) + " - " + reset + site + sep + jack + "\n"
+	case cols >= siteW+5+jackW:
+		return by + "\n" + site + sep + jack + "\n"
 	}
-	return site + fg(grey) + "  ·  " + reset + jack + "\n"
+	return by + "\n" + site + "\n" + jack + "\n"
+}
+
+// Version formats a build version as shown to users ("v1.2.3" or "dev").
+func Version(v string) string {
+	if v == "" || v == "dev" {
+		return "dev"
+	}
+	return "v" + strings.TrimPrefix(v, "v")
+}
+
+// Link wraps text in an OSC 8 hyperlink.
+func Link(url, text string) string {
+	return "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\"
+}
+
+// Compact is a colored header for screens too short for the title: one line
+// when it fits in cols, two otherwise.
+func Compact(version string, cols int) string {
+	name := fg(magenta) + "\x1b[1mGTA " + fg(violet) + "Radio " + fg(yellow) + "Ripper" + reset
+	sep := fg(grey) + "  ·  "
+	jack := fg(grey) + Credits + " " + fg(magenta) + "♥" + reset
+	ver := fg(grey) + "  " + Version(version)
+	site := SiteURL
+	w := len("GTA Radio Ripper  ") + len(Version(version)) + 5 + len(SiteURL) + 5 + len(Credits) + 2
+	if cols < w {
+		site = strings.TrimPrefix(SiteURL, "https://")
+		w -= len("https://")
+	}
+	if cols < w {
+		return name + ver + sep + site + reset + "\n" + jack + "\n"
+	}
+	return name + ver + sep + site + sep + reset + jack + "\n"
 }
 
 // Plain is the uncolored title for logs and non-terminal output.
-func Plain() string {
-	return "GTA Radio Ripper - audio & tracklists: " + SiteURL + " - " + Credits + " <3"
+func Plain(version string) string {
+	return "GTA Radio Ripper " + Version(version) + " by " + Author + " (" + RepoURL + ") - audio & tracklists: " + SiteURL + " - " + Credits + " <3"
 }

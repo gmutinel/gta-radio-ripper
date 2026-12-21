@@ -133,13 +133,36 @@ func planStations(ctx context.Context, s *session, sts []*catalog.Station, u *ui
 }
 
 // execute runs a plan with the live progress display and prints the outcome.
+// Ctrl+C in the full-screen view stops the run with context.Canceled.
 func execute(ctx context.Context, s *session, plan *rip.Plan, u *ui.UI) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	prog := rip.NewProgress(u.Log)
-	u.Start(prog)
+	u.Start(prog, cancel)
 	err := s.Run(ctx, plan, prog)
-	u.Stop()
-	fmt.Printf("Done in %s: %d track(s) written, %d failed, %s downloaded -> %s\n",
+	stopped := ctx.Err() != nil
+	if stopped && err == nil {
+		err = context.Canceled
+	}
+	summary := fmt.Sprintf("Done in %s: %d track(s) written, %d failed, %s downloaded -> %s",
 		ui.Dur(time.Since(prog.Start)), prog.TracksDone.Load(), prog.TracksFailed.Load(), ui.Size(prog.BytesDone.Load()), s.Opt.OutDir)
+	if stopped {
+		summary = fmt.Sprintf("Stopped after %s: %d track(s) written, %s downloaded.",
+			ui.Dur(time.Since(prog.Start)), prog.TracksDone.Load(), ui.Size(prog.BytesDone.Load()))
+	}
+	u.Stop(summary, stopped)
+	if u.IsTTY() {
+		// The full-screen view is gone: repeat what went wrong.
+		problems := u.Problems()
+		if len(problems) > 20 {
+			fmt.Printf("%d warnings/errors, the last 20:\n", len(problems))
+			problems = problems[len(problems)-20:]
+		}
+		for _, p := range problems {
+			fmt.Println(p)
+		}
+	}
+	fmt.Println(summary)
 	if err == nil && prog.TracksFailed.Load() > 0 {
 		err = fmt.Errorf("%d track(s) failed", prog.TracksFailed.Load())
 	}

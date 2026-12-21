@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"charm.land/bubbletea/v2"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
@@ -38,17 +38,29 @@ func termWidth() int {
 }
 
 // printBanner writes the colored title and credits, downsampled to what the
-// terminal supports; redirected output gets a single plain line.
-func printBanner(w *os.File) {
+// terminal supports; redirected output gets a single plain line. With compact
+// set, a one-line header replaces the title. It returns the rows it used.
+func printBanner(w *os.File, compact bool) int {
 	ui.EnableVT(w)
 	cw := colorprofile.NewWriter(w, os.Environ())
 	if cw.Profile <= colorprofile.ASCII {
-		fmt.Fprintln(w, banner.Plain())
+		fmt.Fprintln(w, banner.Plain(version))
 		fmt.Fprintln(w)
-		return
+		return 2
 	}
 	cols := termWidth()
-	fmt.Fprint(cw, "\n"+banner.Title(cols)+"\n"+banner.Credit(cols)+"\n")
+	s := "\n" + banner.Title(cols) + "\n" + banner.Credit(cols, version) + "\n"
+	if compact {
+		s = banner.Compact(version, cols) + "\n"
+	}
+	fmt.Fprint(cw, s)
+	return strings.Count(s, "\n")
+}
+
+// bannerRows is how many rows the full banner takes at the current width.
+func bannerRows() int {
+	cols := termWidth()
+	return 3 + strings.Count(banner.Title(cols), "\n") + strings.Count(banner.Credit(cols, version), "\n")
 }
 
 var (
@@ -136,6 +148,8 @@ func ask(f *huh.Form) error {
 type app struct {
 	cfg *config
 	cat *catalog.Catalog
+	// header is the number of rows used by the banner on the current screen.
+	header int
 }
 
 // interactive is the menu shown when the program is started without
@@ -158,7 +172,6 @@ func interactive() (code int) {
 
 	a := &app{cfg: loadConfig()}
 	for {
-		a.screen()
 		choice, err := a.mainMenu()
 		if errors.Is(err, errBack) || choice == "quit" {
 			return 0
@@ -174,15 +187,20 @@ func interactive() (code int) {
 	}
 }
 
-func (a *app) screen() {
+// screen clears the terminal and prints the full banner.
+func (a *app) screen() { a.screenFor(0) }
+
+// screenFor clears the terminal and prints the full banner, or the compact
+// header when the banner would leave fewer than rows rows for the content.
+func (a *app) screenFor(rows int) {
 	fmt.Print("\x1b[H\x1b[2J\x1b[3J")
-	printBanner(os.Stdout)
+	a.header = printBanner(os.Stdout, bannerRows()+rows > termHeight())
 }
 
 func (a *app) mainMenu() (string, error) {
 	opts := []huh.Option[string]{
-		huh.NewOption("Rip stations", "pick"),
 		huh.NewOption("Rip everything", "all"),
+		huh.NewOption("Rip stations (choose games and stations)", "pick"),
 	}
 	if l := a.cfg.Last; l != nil && len(l.Stations) > 0 {
 		state := "finished"
@@ -199,6 +217,7 @@ func (a *app) mainMenu() (string, error) {
 		huh.NewOption("Quit", "quit"),
 	)
 	var choice string
+	a.screenFor(len(opts) + 5)
 	err := ask(form(huh.NewSelect[string]().
 		Title("What do you want to do?").
 		Description("Output: " + a.cfg.OutDir).
@@ -212,7 +231,7 @@ func task(fn func(ctx context.Context) error) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	err := fn(ctx)
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		fmt.Println("\nStopped. Choose \"Resume last rip\" to continue where it left off.")
 		pause("")
 		return errBack
@@ -299,7 +318,11 @@ func (a *app) gameOptions() []huh.Option[string] {
 			n += len(st.Tracks)
 			d += st.Duration
 		}
-		label := fmt.Sprintf("%s  %4d  %2d stations  %4d tracks  %8s", pad(g.Title, w), g.Year, len(g.Stations), n, hms(d))
+		label := fmt.Sprintf("%s  %4d  %2d stations  %4d tracks", pad(g.Title, w), g.Year, len(g.Stations), n)
+		// 6 columns go to the list's border, cursor and checkbox.
+		if full := label + "  " + fmt.Sprintf("%8s", hms(d)); utf8.RuneCountInString(full)+6 <= termWidth() {
+			label = full
+		}
 		opts = append(opts, huh.NewOption(label, g.ID))
 	}
 	return opts
@@ -309,11 +332,27 @@ func pad(s string, w int) string {
 	return s + strings.Repeat(" ", max(0, w-utf8.RuneCountInString(s)))
 }
 
-// listHeight is the huh height for a list of n options, capped so that the
-// banner stays on screen. huh counts title, description and margins too.
-func listHeight(n int) int {
-	const chrome = 2
-	return min(n, max(6, termHeight()-18-chrome)) + chrome
+// listScreen clears the terminal for a list of n options and returns the huh
+// height and the description, extended with a scroll hint when not all
+// options fit. A compact header replaces the banner on short terminals.
+func (a *app) listScreen(n int, desc string) (int, string) {
+	const below = 3      // help line, cursor line and a spare row
+	rows := func() int { // title + wrapped description
+		n := 1
+		for _, l := range strings.Split(desc, "\n") {
+			n += max(1, (utf8.RuneCountInString(l)+termWidth()-3)/(termWidth()-2))
+		}
+		return n
+	}
+	a.screenFor(n + rows() + below)
+	avail := termHeight() - a.header - rows() - below
+	if n > avail {
+		desc += "\n"
+		avail--
+		vis := max(3, avail)
+		desc += fmt.Sprintf("showing %d of %d  ·  ↑/↓ scroll  ·  home/end: first/last", vis, n)
+	}
+	return min(n, max(3, avail)) + rows(), desc
 }
 
 // multiPick asks until at least one option is selected. (A huh validator
@@ -322,11 +361,8 @@ func (a *app) multiPick(title, desc string, opts []huh.Option[string], filterabl
 	hint := ""
 	for {
 		var v []string
-		a.screen()
-		ms := huh.NewMultiSelect[string]().Title(title).Description(desc + hint).Options(opts...).Filterable(filterable).Value(&v)
-		if h := listHeight(len(opts)); h > 0 {
-			ms = ms.Height(h)
-		}
+		h, d := a.listScreen(len(opts), desc+hint)
+		ms := huh.NewMultiSelect[string]().Title(title).Description(d).Options(opts...).Filterable(filterable).Height(h).Value(&v)
 		if err := ask(form(ms)); err != nil {
 			return nil, err
 		}
@@ -338,7 +374,11 @@ func (a *app) multiPick(title, desc string, opts []huh.Option[string], filterabl
 }
 
 func (a *app) pickStations() ([]*catalog.Station, error) {
-	games, err := a.multiPick("Which games?", "space/x: toggle  ·  ctrl+a: all  ·  enter: next  ·  esc: back", a.gameOptions(), false)
+	gopts := a.gameOptions()
+	for i := range gopts {
+		gopts[i] = gopts[i].Selected(true)
+	}
+	games, err := a.multiPick("Which games?", "all preselected  ·  space/x: toggle  ·  ctrl+a: none/all  ·  enter: next  ·  esc: back", gopts, false)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +457,7 @@ func (a *app) ripOptions() error {
 	for i, o := range extraOpts {
 		extraOpts[i] = o.Selected(slices.Contains(extras, o.Value))
 	}
-	a.screen()
+	a.screenFor(20)
 	err := ask(themed(huh.NewForm(huh.NewGroup(
 		huh.NewSelect[string]().Title("Format").Description(formatDesc).Options(formats...).Value(&format),
 		huh.NewSelect[string]().Title("Covers").Options(covers...).Value(&c.CoverMode),
@@ -456,7 +496,9 @@ func (a *app) rip(sts []*catalog.Station, askOptions bool) error {
 	}
 	defer sess.Close()
 	u := ui.New(false)
-	a.screen()
+	u.Header = banner.Compact(version, termWidth())
+	u.Hold = true
+	a.screenFor(14)
 	var sum planSummary
 	var run func(context.Context) error
 	err = task(func(ctx context.Context) error {
@@ -495,25 +537,24 @@ func (a *app) rip(sts []*catalog.Station, askOptions bool) error {
 		fmt.Fprintln(os.Stderr, "\nerror:", err)
 		fmt.Println("Choose \"Resume last rip\" to retry what is missing.")
 	}
-	if !errors.Is(err, errBack) {
+	// The full-screen view already waited for Enter.
+	if !errors.Is(err, errBack) && (err != nil || !u.IsTTY()) {
 		pause("")
 	}
 	return nil
 }
 
 func (a *app) browse() error {
+	var gid string
 	for {
-		var gid string
-		a.screen()
 		opts := a.gameOptions()
-		sel := huh.NewSelect[string]().Title("Browse which game?").Description("esc: back to the menu").Options(opts...).Value(&gid)
-		if h := listHeight(len(opts)); h > 0 {
-			sel = sel.Height(h)
-		}
+		h, d := a.listScreen(len(opts), "esc: back to the menu")
+		sel := huh.NewSelect[string]().Title("Browse which game?").Description(d).Options(opts...).Height(h).Value(&gid)
 		if err := ask(form(sel)); err != nil {
 			return err
 		}
 		g := a.cat.Game(gid)
+		var id string
 		for {
 			w := 0
 			for _, st := range g.Stations {
@@ -523,16 +564,13 @@ func (a *app) browse() error {
 			for _, st := range g.Stations {
 				opts = append(opts, huh.NewOption(fmt.Sprintf("%s  %3d tracks  %8s", pad(st.Name, w), len(st.Tracks), hms(st.Duration)), st.ID))
 			}
-			var id string
-			a.screen()
+			h, d := a.listScreen(len(opts), "esc: back to games")
 			sel := huh.NewSelect[string]().
 				Title(g.Title + " - which station?").
-				Description("esc: back to games").
+				Description(d).
 				Options(opts...).
+				Height(h).
 				Value(&id)
-			if h := listHeight(len(opts)); h > 0 {
-				sel = sel.Height(h)
-			}
 			err := ask(form(sel))
 			if errors.Is(err, errBack) {
 				break
@@ -542,7 +580,7 @@ func (a *app) browse() error {
 			}
 			for _, st := range g.Stations {
 				if st.ID == id {
-					a.screen()
+					a.screenFor(len(st.Tracks) + 4)
 					printTracklist(os.Stdout, g, st)
 					pause("Press Enter to go back ...")
 				}
@@ -576,7 +614,7 @@ func (a *app) settings() error {
 			return nil
 		}
 	}
-	a.screen()
+	a.screenFor(16)
 	err := ask(themed(huh.NewForm(huh.NewGroup(
 		huh.NewInput().Title("Output folder").
 			Description("Default: "+defaultOutDir()).
